@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src http: ws: https://raw.githubusercontent.com">
+<title>Shelly-Skript-Scanner</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1.5rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+  input[type=text] { flex: 1; min-width: 14rem; padding: .45rem; font: inherit; }
+  button { padding: .45rem 1rem; font: inherit; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid #8884; }
+  .wrap { overflow-x: auto; }
+  .muted { opacity: .7; font-size: .9em; }
+  .ok { color: #2a8f3c; font-weight: 600; }
+  .old { color: #c2410c; font-weight: 600; }
+  .warn { color: #b7791f; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Shelly-Skript-Scanner</h1>
+<div class="muted">Sucht Shellys (Gen2 und neuer) im Heimnetz und zeigt ihre Skripte. Liest nur, ändert nichts. Gen1-Geräte haben keine Skripte und erscheinen nicht.</div>
+
+<form id="form">
+  <input type="text" id="net" placeholder="Netz, z. B. 192.168.178 – oder einzelne IPs, mit Komma getrennt" required>
+  <button id="go">Suchen</button>
+</form>
+<div id="status" class="muted"></div>
+<div class="wrap">
+<table>
+  <thead><tr><th>Gerät</th><th>Skript</th><th>Version</th><th>Stand</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+</div>
+
+<script>
+"use strict";
+const REPO = "https://raw.githubusercontent.com/thomaslehmann1234/datenerfassung-ortsnetz-auslastung/master/shelly-ortsnetz-auslastung/";
+const VARIANTS = [
+  { key: "3em",  marker: '"em:0"',     file: "pro-3EM-ortsnetz-auslastung.js" },
+  { key: "em50", marker: '"EM1"',      file: "pro-EM50-ortsnetz-auslastung.js" },
+  { key: "pm",   marker: '"PM1:0"',    file: "PMmini-ortznetz-auslastung.js" },
+  { key: "plug", marker: '"switch:0"', file: "plugs-gen3-ortsnetz-auslastung.js" }
+];
+const PROBES = 32, PROBE_MS = 4000, SOCKETS = 4, CONNECT_MS = 15000, CALL_MS = 8000;
+const $ = id => document.getElementById(id);
+
+function isOrtsnetz(code) { return code.includes("ortsnetz-auslastung.de/v1"); }
+function variantOf(code) { return VARIANTS.find(v => code.includes(v.marker)); }
+
+// Entfernt Kommentare, Leerraum und die Werte, die Nutzer selbst eintragen.
+function stripComments(code) {
+  return code.replace(/\r/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[\s;{},])\/\/.*$/gm, "$1");
+}
+
+function normalize(code) {
+  return stripComments(code)
+    .replace(/\b(latitude|longitude|capacity|battery|smartmeterModel|SendIntervalMs|PeakIntervalMs|PRO3EMCT|intervalMs)\s*:\s*("[^"\n]*"|[^,\n}]+)/g, "$1:*")
+    .replace(/\b(const|let|var)\s+(log_c|la|lo|ca|vd|fd|lc|pp)\s*=\s*[^;\n]+/g, "$1 $2=*")
+    .replace(/\s+/g, "");
+}
+
+function versionOf(code) {
+  const own = stripComments(code).match(/(?:\bversion\s*:|\bVERSION\s*=|\biv\s*=)\s*["']([^"'\n]+)["']/);
+  if (own && !own[1].includes("*")) return own[1];
+  const comment = code.slice(0, 800).match(/(?:version|script)\s*[:=]?\s*v?(\d+(?:\.\d+)+)/i);
+  return comment ? comment[1] : null;
+}
+
+function locationMissing(code) {
+  const zero = /\b(latitude|longitude)\s*:\s*(0|null)\s*[,\n]/.test(code);
+  const em50 = /\bla\s*=\s*50\.0+\s*;/.test(code) && /\blo\s*=\s*10\.0+\s*;/.test(code);
+  return zero || em50;
+}
+
+async function loadRepo() {
+  const repo = {};
+  await Promise.all(VARIANTS.map(async v => {
+    try {
+      const r = await fetch(REPO + v.file, { cache: "no-cache" });
+      if (!r.ok) return;
+      const code = await r.text();
+      repo[v.key] = { version: versionOf(code), norm: normalize(code) };
+    } catch (e) { /* offline: Vergleich entfällt */ }
+  }));
+  return repo;
+}
+
+// Antwortet unter der Adresse ein Webserver? Den Inhalt darf die Seite nicht lesen, das ist hier egal.
+// Ohne diese Vorprüfung bremst der Browser nach vielen erfolglosen WebSocket-Versuchen.
+async function answers(ip) {
+  try {
+    await fetch("http://" + ip + "/shelly", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(PROBE_MS) });
+    return true;
+  } catch (e) { return false; }
+}
+
+async function pool(items, size, job) {
+  let index = 0;
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (index < items.length) await job(items[index++]);
+  }));
+}
+
+function connect(ip) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket("ws://" + ip + "/rpc");
+    const timer = setTimeout(() => { ws.close(); reject(new Error("timeout")); }, CONNECT_MS);
+    ws.onopen = () => { clearTimeout(timer); resolve(rpc(ws)); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error("keine Verbindung")); };
+  });
+}
+
+function rpc(ws) {
+  const pending = new Map();
+  let next = 1;
+  ws.onmessage = ev => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    const p = pending.get(msg.id);
+    if (!p) return;
+    pending.delete(msg.id);
+    clearTimeout(p.timer);
+    if (msg.error) p.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code }));
+    else p.resolve(msg.result);
+  };
+  ws.onclose = () => pending.forEach(p => { clearTimeout(p.timer); p.reject(new Error("Verbindung beendet")); });
+  return {
+    call(method, params) {
+      return new Promise((resolve, reject) => {
+        const id = next++;
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error("keine Antwort")); }, CALL_MS);
+        pending.set(id, { resolve, reject, timer });
+        ws.send(JSON.stringify({ id, src: "script-scanner", method, params }));
+      });
+    },
+    close() { ws.close(); }
+  };
+}
+
+async function readCode(dev, id) {
+  let code = "", offset = 0;
+  for (let i = 0; i < 200; i++) {
+    const r = await dev.call("Script.GetCode", { id, offset });
+    code += r.data;
+    const bytes = new TextEncoder().encode(r.data).length;
+    offset += bytes;
+    if (!r.left || !bytes) return code;
+  }
+  throw new Error("Skript zu groß");
+}
+
+function judge(code, repo) {
+  if (!isOrtsnetz(code)) return { text: "anderes Skript, kein Vergleich", cls: "muted" };
+  const v = variantOf(code);
+  const ref = v && repo[v.key];
+  if (!ref) return { text: "Ortsnetz, Repo-Stand unbekannt", cls: "warn" };
+  if (normalize(code) === ref.norm) return { text: "aktuell", cls: "ok" };
+  const mine = versionOf(code);
+  if (mine !== ref.version) return { text: "veraltet, Repo hat " + ref.version, cls: "old" };
+  return { text: "weicht vom Repo ab (alter Stand oder selbst geändert)", cls: "warn" };
+}
+
+function addRow(ip, info, script, version, verdict) {
+  const tr = document.createElement("tr");
+  // Alle Werte stammen vom Gerät: nur als Text einsetzen.
+  const cell = (main, sub, cls) => {
+    const td = document.createElement("td");
+    const a = document.createElement("div");
+    a.textContent = main;
+    if (cls) a.className = cls;
+    td.append(a);
+    if (sub) {
+      const b = document.createElement("div");
+      b.textContent = sub;
+      b.className = "muted";
+      td.append(b);
+    }
+    tr.append(td);
+  };
+  cell(info.name || info.id || ip, [info.app, "Gen" + info.gen, "FW " + info.ver, ip].join(" · "));
+  cell(script ? script.name : "–", script ? (script.running ? "läuft" : "gestoppt") : "");
+  cell(version || "–");
+  cell(verdict.text, verdict.sub, verdict.cls);
+  tr.dataset.ip = ip.split(".").map(n => n.padStart(3, "0")).join(".");
+  const after = [...$("rows").children].find(r => r.dataset.ip > tr.dataset.ip);
+  $("rows").insertBefore(tr, after || null);
+}
+
+async function scanOne(ip, repo) {
+  let dev;
+  try { dev = await connect(ip); } catch (e) { return false; }
+  try {
+    const info = await dev.call("Shelly.GetDeviceInfo");
+    let scripts;
+    try {
+      scripts = (await dev.call("Script.List")).scripts;
+    } catch (e) {
+      const text = e.code === 401 ? "passwortgeschützt, nicht gelesen"
+        : e.code === 404 ? "unterstützt keine Skripte" : "Fehler: " + e.message;
+      addRow(ip, info, null, null, { text, cls: e.code === 404 ? "muted" : "warn" });
+      return true;
+    }
+    if (!scripts.length) addRow(ip, info, null, null, { text: "keine Skripte", cls: "muted" });
+    for (const s of scripts) {
+      try {
+        const code = await readCode(dev, s.id);
+        const verdict = judge(code, repo);
+        if (isOrtsnetz(code) && locationMissing(code)) verdict.sub = "Standort nicht eingetragen";
+        addRow(ip, info, s, versionOf(code), verdict);
+      } catch (e) {
+        addRow(ip, info, s, null, { text: "Code nicht lesbar: " + e.message, cls: "warn" });
+      }
+    }
+    return true;
+  } catch (e) {
+    return false;
+  } finally {
+    dev.close();
+  }
+}
+
+function targets(input) {
+  const octet = "(25[0-5]|2[0-4]\\d|1?\\d?\\d)";
+  const prefix = input.trim().match(new RegExp("^(" + octet + "\\." + octet + "\\." + octet + ")(\\.|\\.0/24)?$"));
+  if (prefix) return Array.from({ length: 254 }, (_, i) => prefix[1] + "." + (i + 1));
+  const ips = input.split(/[\s,;]+/).filter(Boolean);
+  const full = new RegExp("^" + Array(4).fill(octet).join("\\.") + "$");
+  return ips.every(ip => full.test(ip)) ? ips : [];
+}
+
+// Nur private Adressbereiche, damit niemand fremde Netze abklappert.
+function isPrivate(ip) { return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip); }
+
+$("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const list = targets($("net").value);
+  if (!list.length || !list.every(isPrivate)) {
+    $("status").textContent = "Bitte ein privates Netz (z. B. 192.168.178) oder private IP-Adressen eingeben.";
+    return;
+  }
+  localStorage.setItem("net", $("net").value);
+  $("go").disabled = true;
+  $("rows").replaceChildren();
+  $("status").textContent = "Lade Vergleichsstand aus dem Repo …";
+  const repo = await loadRepo();
+  const loaded = Object.keys(repo).length;
+  const note = loaded === VARIANTS.length ? "" : " · Repo nur teilweise erreichbar (" + loaded + "/" + VARIANTS.length + ")";
+  const hosts = [], silent = [];
+  let done = 0, found = 0;
+  await pool(list, PROBES, async ip => {
+    if (await answers(ip)) hosts.push(ip);
+    $("status").textContent = ++done + " von " + list.length + " Adressen geprüft" + note;
+  });
+  done = 0;
+  await pool(hosts, SOCKETS, async ip => {
+    if (await scanOne(ip, repo)) found++; else silent.push(ip);
+    $("status").textContent = ++done + " von " + hosts.length + " antwortenden Adressen gelesen · " + found + " Shellys mit Gen2+" + note;
+  });
+  if (silent.length) $("status").textContent += " · ohne Skript-Schnittstelle (Gen1 oder kein Shelly): " + silent.map(ip => ip.split(".").pop()).sort((x, y) => x - y).map(n => "." + n).join(", ");
+  if (!found) $("status").textContent += " · Nichts gefunden: Netz prüfen und dem Browser den Zugriff auf das lokale Netzwerk erlauben.";
+  $("go").disabled = false;
+});
+
+$("net").value = localStorage.getItem("net") || "";
+</script>
+</body>
+</html>
