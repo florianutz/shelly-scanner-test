@@ -26,7 +26,7 @@
 <div class="muted">Sucht Shellys (Gen2 und neuer) im Heimnetz und zeigt ihre Skripte. Liest nur, ändert nichts. Gen1-Geräte haben keine Skripte und erscheinen nicht.</div>
 
 <form id="form">
-  <input type="text" id="net" placeholder="Netz, z. B. 192.168.178 – oder einzelne IPs, mit Komma getrennt" required>
+  <input type="text" id="net" placeholder="Leer lassen: Netz wird gesucht. Oder z. B. 192.168.178, auch mehrere mit Komma">
   <button id="go">Suchen</button>
 </form>
 <div id="status" class="muted"></div>
@@ -94,9 +94,9 @@ async function loadRepo() {
 
 // Antwortet unter der Adresse ein Webserver? Den Inhalt darf die Seite nicht lesen, das ist hier egal.
 // Ohne diese Vorprüfung bremst der Browser nach vielen erfolglosen WebSocket-Versuchen.
-async function answers(ip) {
+async function answers(ip, path = "/shelly", timeout = PROBE_MS) {
   try {
-    await fetch("http://" + ip + "/shelly", { mode: "no-cors", cache: "no-store", targetAddressSpace: "local", signal: AbortSignal.timeout(PROBE_MS) });
+    await fetch("http://" + ip + path, { mode: "no-cors", cache: "no-store", targetAddressSpace: "local", signal: AbortSignal.timeout(timeout) });
     return true;
   } catch (e) { return false; }
 }
@@ -226,13 +226,40 @@ async function scanOne(ip, repo) {
   }
 }
 
+// Eingabe: Netze (192.168.178) und/oder einzelne IPs, mit Komma getrennt.
 function targets(input) {
   const octet = "(25[0-5]|2[0-4]\\d|1?\\d?\\d)";
-  const prefix = input.trim().match(new RegExp("^(" + octet + "\\." + octet + "\\." + octet + ")(\\.|\\.0/24)?$"));
-  if (prefix) return Array.from({ length: 254 }, (_, i) => prefix[1] + "." + (i + 1));
-  const ips = input.split(/[\s,;]+/).filter(Boolean);
+  const prefix = new RegExp("^(" + octet + "\\." + octet + "\\." + octet + ")(\\.|\\.0/24)?$");
   const full = new RegExp("^" + Array(4).fill(octet).join("\\.") + "$");
-  return ips.every(ip => full.test(ip)) ? ips : [];
+  const list = new Set();
+  for (const part of input.split(/[\s,;]+/).filter(Boolean)) {
+    const net = part.match(prefix);
+    if (full.test(part)) list.add(part);
+    else if (net) for (let i = 1; i <= 254; i++) list.add(net[1] + "." + i);
+    else return [];
+  }
+  return [...list];
+}
+
+// Die eigene IP verrät der Browser nicht. Deshalb: wo antwortet ein Router unter 192.168.x.1 (sonst .254)?
+// Erst die üblichen Netze mit viel Wartezeit, nur ohne Treffer alle übrigen.
+const COMMON_NETS = [0, 1, 2, 4, 8, 10, 11, 15, 20, 31, 50, 68, 86, 88, 100, 123, 168, 178, 179, 188, 254];
+
+async function findNets() {
+  const all = Array.from({ length: 256 }, (_, i) => i);
+  const stages = [
+    { nets: COMMON_NETS, timeout: 6000 },
+    { nets: all.filter(i => !COMMON_NETS.includes(i)), timeout: 3000 }
+  ];
+  for (const stage of stages) {
+    const found = [];
+    await pool(stage.nets, 32, async i => {
+      if (await answers("192.168." + i + ".1", "/", stage.timeout)
+        || (COMMON_NETS.includes(i) && await answers("192.168." + i + ".254", "/", stage.timeout))) found.push(i);
+    });
+    if (found.length) return found.sort((x, y) => x - y).map(i => "192.168." + i);
+  }
+  return [];
 }
 
 // Nur private Adressbereiche, damit niemand fremde Netze abklappert.
@@ -240,6 +267,18 @@ function isPrivate(ip) { return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169
 
 $("form").addEventListener("submit", async ev => {
   ev.preventDefault();
+  if ($("go").disabled) return;
+  if (!$("net").value.trim()) {
+    $("go").disabled = true;
+    $("status").textContent = "Suche dein Netz (Router) …";
+    const nets = await findNets();
+    $("go").disabled = false;
+    if (!nets.length) {
+      $("status").textContent = "Kein Router gefunden. Bitte das Netz von Hand eingeben, z. B. 192.168.178, und den Zugriff auf das lokale Netzwerk erlauben.";
+      return;
+    }
+    $("net").value = nets.join(", ");
+  }
   const list = targets($("net").value);
   if (!list.length || !list.every(isPrivate)) {
     $("status").textContent = "Bitte ein privates Netz (z. B. 192.168.178) oder private IP-Adressen eingeben.";
@@ -252,19 +291,32 @@ $("form").addEventListener("submit", async ev => {
   const repo = await loadRepo();
   const loaded = Object.keys(repo).length;
   const note = loaded === VARIANTS.length ? "" : " · Repo nur teilweise erreichbar (" + loaded + "/" + VARIANTS.length + ")";
-  const hosts = [], silent = [];
-  let done = 0, found = 0;
-  await pool(list, PROBES, async ip => {
-    if (await answers(ip)) hosts.push(ip);
-    $("status").textContent = ++done + " von " + list.length + " Adressen geprüft" + note;
-  });
-  done = 0;
-  await pool(hosts, SOCKETS, async ip => {
-    if (await scanOne(ip, repo)) found++; else silent.push(ip);
-    $("status").textContent = ++done + " von " + hosts.length + " antwortenden Adressen gelesen · " + found + " Shellys mit Gen2+" + note;
-  });
-  if (silent.length) $("status").textContent += " · ohne Skript-Schnittstelle (Gen1 oder kein Shelly): " + silent.map(ip => ip.split(".").pop()).sort((x, y) => x - y).map(n => "." + n).join(", ");
-  if (!found) $("status").textContent += " · Nichts gefunden: Netz prüfen und dem Browser den Zugriff auf das lokale Netzwerk erlauben." +
+  const silent = [], groups = new Map();
+  for (const ip of list) {
+    const net = ip.slice(0, ip.lastIndexOf("."));
+    if (!groups.has(net)) groups.set(net, []);
+    groups.get(net).push(ip);
+  }
+  let checked = 0, found = 0;
+  const show = () => {
+    $("status").textContent = checked + " von " + list.length + " Adressen geprüft · " + found + " Shellys mit Gen2+" + note;
+  };
+  show();
+  // Netz für Netz, damit die ersten Geräte früh in der Tabelle stehen.
+  for (const ips of groups.values()) {
+    const hosts = [];
+    await pool(ips, PROBES, async ip => {
+      if (await answers(ip)) hosts.push(ip);
+      checked++;
+      show();
+    });
+    await pool(hosts, SOCKETS, async ip => {
+      if (await scanOne(ip, repo)) found++; else silent.push(ip);
+      show();
+    });
+  }
+  if (silent.length) $("status").textContent += " · ohne Skript-Schnittstelle (Gen1 oder kein Shelly): " + silent.sort((x, y) => x.localeCompare(y, "de", { numeric: true })).join(", ");
+  if (!found) $("status").textContent += " · Nichts gefunden: Netz prüfen (Feld leeren, um neu zu suchen) und dem Browser den Zugriff auf das lokale Netzwerk erlauben." +
     (location.protocol === "https:" ? " Manche Browser sperren den Zugriff von einer HTTPS-Seite ganz. Dann die Datei speichern und lokal öffnen." : "");
   $("go").disabled = false;
 });
