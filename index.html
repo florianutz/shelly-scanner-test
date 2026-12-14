@@ -3,39 +3,102 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src http: ws: https://raw.githubusercontent.com">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src http: ws: https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'; img-src 'none'">
 <title>Shelly-Skript-Scanner</title>
 <style>
-  :root { color-scheme: light dark; }
-  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1.5rem; }
+  :root { color-scheme: light dark; --muted: #555; --ok: #1d7a30; --old: #b83b0a; --warn: #8a5a00; --err: #b3261e; --line: #8886; }
+  @media (prefers-color-scheme: dark) {
+    :root { --muted: #b4b4b4; --ok: #4ade80; --old: #fb923c; --warn: #facc15; --err: #ff8a80; }
+  }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1.25rem; }
   h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
-  form { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
-  input[type=text] { flex: 1; min-width: 14rem; padding: .45rem; font: inherit; }
-  button { padding: .45rem 1rem; font: inherit; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid #8884; }
-  .wrap { overflow-x: auto; }
-  .muted { opacity: .7; font-size: .9em; }
-  .ok { color: #2a8f3c; font-weight: 600; }
-  .old { color: #c2410c; font-weight: 600; }
-  .warn { color: #b7791f; font-weight: 600; }
+  h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+  p { margin: .5rem 0; }
+  label { display: block; font-weight: 600; margin-top: 1.25rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .35rem 0; }
+  input[type=text] { flex: 1; min-width: 14rem; min-height: 44px; padding: .45rem .6rem; font: inherit; }
+  input[aria-invalid=true] { border: 2px solid var(--err); }
+  button { min-height: 44px; padding: .45rem 1rem; font: inherit; cursor: pointer; }
+  button.secondary { background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 6px; }
+  button:disabled { cursor: default; opacity: .55; }
+  :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+  progress { width: 100%; height: .7rem; }
+  .muted { color: var(--muted); font-size: .9em; }
+  .error { color: var(--err); font-weight: 600; }
+  .ok { color: var(--ok); font-weight: 600; }
+  .old { color: var(--old); font-weight: 600; }
+  .warn { color: var(--warn); font-weight: 600; }
+  .panel { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; margin: .5rem 0 1rem; }
+  .net { font: 1.05rem ui-monospace, monospace; min-width: 9rem; user-select: all; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; margin-top: .75rem; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  details { margin: 1rem 0; }
+  summary { cursor: pointer; }
+  @media (max-width: 40rem) {
+    input[type=text], form .row button { flex: 1 0 100%; }
+    .detected button { flex: 1; }
+    .detected .net { flex: 1 0 100%; }
+    table, caption, tbody, tr, td { display: block; }
+    thead { display: none; }
+    tr { border: 1px solid var(--line); border-radius: 8px; margin-bottom: .6rem; padding: .25rem 0; }
+    td { border: 0; }
+    td::before { content: attr(data-label); display: block; font-size: .8em; color: var(--muted); }
+  }
 </style>
 </head>
 <body>
 <h1>Shelly-Skript-Scanner</h1>
-<div class="muted">Sucht Shellys (Gen2 und neuer) im Heimnetz und zeigt ihre Skripte. Liest nur, ändert nichts. Gen1-Geräte haben keine Skripte und erscheinen nicht.</div>
+<p class="muted">Sucht Shellys (Gen2 und neuer) im Heimnetz und zeigt ihre Skripte. Liest nur, ändert nichts. Gen1-Geräte haben keine Skripte und erscheinen nicht. Die Skripte werden nur in deinem Browser verglichen und nirgends hochgeladen.</p>
 
-<form id="form">
-  <input type="text" id="net" placeholder="Leer lassen: Netz wird gesucht. Oder z. B. 192.168.178, auch mehrere mit Komma">
-  <button id="go">Suchen</button>
+<form id="form" novalidate>
+  <label for="net">Netz</label>
+  <div class="row">
+    <input type="text" id="net" placeholder="z. B. 192.168.178" autocomplete="off" spellcheck="false" aria-describedby="net-help net-error">
+    <button type="submit" id="go">Shellys suchen</button>
+  </div>
+  <div id="net-help" class="muted">Die ersten drei Zahlen der IP-Adressen in deinem Heimnetz, z. B. 192.168.178 bei einer FRITZ!Box. Mehrere Netze oder einzelne Adressen mit Komma trennen.</div>
+  <div id="net-error" class="error" role="alert"></div>
 </form>
-<div id="status" class="muted"></div>
-<div class="wrap">
-<table>
-  <thead><tr><th>Gerät</th><th>Skript</th><th>Version</th><th>Stand</th></tr></thead>
-  <tbody id="rows"></tbody>
-</table>
+
+<div class="row">
+  <button type="button" class="secondary" id="detect-go">Lokales Netz ermitteln</button>
+  <span class="muted">Sucht deinen Router. Dauert bis zu etwa 40 Sekunden, dazu kommt deine Antwort, falls der Browser nachfragt.</span>
 </div>
+<div id="detect" class="panel" hidden>
+  <h2 id="detect-title" hidden></h2>
+  <p id="detect-text"></p>
+  <progress id="detect-progress" aria-label="Fortschritt der Router-Suche" hidden></progress>
+  <div id="detect-nets"></div>
+  <p id="detect-note" class="muted" hidden></p>
+  <p id="detect-copyfail" class="warn" hidden></p>
+  <div class="row">
+    <button type="button" class="secondary" id="take-all" hidden>Alle übernehmen</button>
+    <button type="button" class="secondary" id="detect-cancel" hidden>Abbrechen</button>
+  </div>
+  <div id="detect-blocked" hidden></div>
+</div>
+
+<section aria-label="Ergebnis">
+  <progress id="scan-progress" aria-label="Fortschritt der Suche" hidden></progress>
+  <p id="status"></p>
+  <p id="hint" class="muted" hidden></p>
+  <p id="repo-warning" class="warn" hidden></p>
+  <div class="row"><button type="button" class="secondary" id="scan-cancel" hidden>Abbrechen</button></div>
+  <div id="scan-message" hidden></div>
+  <table id="table" hidden>
+    <caption class="sr-only">Gefundene Shellys und ihre Skripte</caption>
+    <thead><tr><th scope="col">Gerät</th><th scope="col">Skript</th><th scope="col">Version</th><th scope="col">Stand</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <details id="others" hidden><summary id="others-summary"></summary><p id="others-list" class="muted"></p></details>
+</section>
+
+<div id="live" class="sr-only" role="status" aria-live="polite"></div>
+<input type="text" id="clip" class="sr-only" readonly tabindex="-1" aria-hidden="true">
 
 <script>
 "use strict";
@@ -47,7 +110,372 @@ const VARIANTS = [
   { key: "plug", marker: '"switch:0"', file: "plugs-gen3-ortsnetz-auslastung.js" }
 ];
 const PROBES = 32, PROBE_MS = 4000, SOCKETS = 4, CONNECT_MS = 15000, CALL_MS = 8000;
+const DETECT_COMMON_MS = 6000, DETECT_REST_MS = 3000, PERMISSION_MS = 60000, REPO_MS = 15000;
+// Scheitern alle Anfragen schneller als das, hat der Browser sie abgelehnt.
+const BLOCKED_MS = 150, BLOCKED_MIN = 10, MAX_NETS = 4;
+const MAX_CODE = 256 * 1024, MAX_SCRIPTS = 20, NO_PROMPT_MS = 5000;
+const PROMPT_HINT = "Gleich fragt der Browser nach Zugriff auf das lokale Netzwerk. Bitte „Zulassen“ wählen.";
+const NO_PROMPT_HINT = "Keine Nachfrage zu sehen? Dann in der Adresszeile nach einem Symbol für Berechtigungen schauen und dort „Lokales Netzwerk“ erlauben.";
+const PENDING_TEXT = "Bitte die Nachfrage des Browsers beantworten und danach erneut versuchen.";
+const MAYBE_TEXT = "Möglicherweise blockiert oder falsches Netz.";
+const COMMON_NETS = [0, 1, 2, 4, 8, 10, 11, 15, 20, 31, 50, 68, 86, 88, 100, 123, 168, 178, 179, 188, 254];
+const DETECT_TRIGGERS = [178, 0, 1, 2, 8].map(i => "192.168." + i + ".1");
+// Die Seite liest nur: andere RPC-Methoden werden nie gesendet.
+const RPC_ALLOWED = ["Shelly.GetDeviceInfo", "Script.List", "Script.GetCode"];
 const $ = id => document.getElementById(id);
+
+let state = "idle"; // idle | detecting | scanning
+let detectAbort = null, scanAbort = null, wasHidden = false;
+
+/* ---------- kleine Helfer ---------- */
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function announce(text) { $("live").textContent = text; }
+
+function showText(id, text) {
+  $(id).textContent = text || "";
+  $(id).hidden = !text;
+}
+
+function loadNet() { try { return localStorage.getItem("net") || ""; } catch (e) { return ""; } }
+function saveNet(value) { try { localStorage.setItem("net", value); } catch (e) { /* Speicher gesperrt */ } }
+
+// Abbruchsignal mit Zeitlimit (AbortSignal.any/timeout fehlen in älteren Browsern).
+function limited(signal, ms) {
+  const ctrl = new AbortController();
+  const stop = () => ctrl.abort();
+  const timer = setTimeout(stop, ms);
+  if (signal) {
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop);
+  }
+  return {
+    signal: ctrl.signal,
+    done() { clearTimeout(timer); if (signal) signal.removeEventListener("abort", stop); }
+  };
+}
+
+async function pool(items, size, job, signal) {
+  let index = 0;
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (index < items.length && !(signal && signal.aborted)) await job(items[index++]);
+  }));
+}
+
+/* ---------- Eingabe ---------- */
+
+// Nur private Adressbereiche, damit niemand fremde Netze abklappert.
+function isPrivate(ip) { return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip); }
+
+// Netze (192.168.178, auch .0 oder .0/24) und/oder einzelne IPs, mit Komma getrennt.
+function parseTargets(input) {
+  const octet = "(25[0-5]|2[0-4]\\d|1?\\d?\\d)";
+  const net = new RegExp("^" + Array(3).fill(octet).join("\\.") + "(\\.0(/24)?)?$");
+  const host = new RegExp("^" + Array(4).fill(octet).join("\\.") + "$");
+  const parts = input.split(/[\s,;]+/).map(p => p.replace(/\.+$/, "")).filter(Boolean);
+  if (!parts.length) return { error: "Bitte ein Netz eingeben, z. B. 192.168.178, oder „Lokales Netz ermitteln“ verwenden." };
+  const list = new Set(), nets = new Set();
+  for (const part of parts) {
+    const asNet = part.match(net);
+    const asHost = asNet ? null : part.match(host);
+    if (!asNet && !asHost) return { error: "„" + part + "“ ist keine gültige Angabe. Erlaubt sind Netze wie 192.168.178 oder Adressen wie 192.168.178.25." };
+    const prefix = (asNet || asHost).slice(1, 4).map(Number).join(".");
+    if (!isPrivate(prefix + ".1")) return { error: "„" + part + "“ liegt nicht in einem Heimnetz. Erlaubt sind 192.168.…, 10.… und 172.16.… bis 172.31.…" };
+    if (asNet) nets.add(prefix);
+    if (asHost) list.add(prefix + "." + Number(asHost[4]));
+    else for (let i = 1; i <= 254; i++) list.add(prefix + "." + i);
+  }
+  if (nets.size > MAX_NETS) return { error: "Höchstens " + MAX_NETS + " Netze auf einmal. Die Suche dauert etwa eine Minute pro Netz." };
+  return { list: [...list] };
+}
+
+function setNetError(text) {
+  $("net-error").textContent = text;
+  if (text) $("net").setAttribute("aria-invalid", "true");
+  else $("net").removeAttribute("aria-invalid");
+}
+
+/* ---------- Zugriff aufs lokale Netz ---------- */
+
+// Antwortet unter der Adresse ein Webserver? Den Inhalt darf die Seite nicht lesen, das ist hier egal.
+// Ohne diese Vorprüfung bremst der Browser nach vielen erfolglosen WebSocket-Versuchen.
+async function answers(ip, { path = "/shelly", timeout = PROBE_MS, signal, stats } = {}) {
+  const limit = limited(signal, timeout);
+  const start = performance.now();
+  try {
+    await fetch("http://" + ip + path, {
+      mode: "no-cors", cache: "no-store", credentials: "omit",
+      targetAddressSpace: "local", signal: limit.signal
+    });
+    if (stats) stats.ok++;
+    return true;
+  } catch (e) {
+    if (stats && !(signal && signal.aborted)) {
+      stats.failed++;
+      if (performance.now() - start < BLOCKED_MS) stats.fast++;
+    }
+    return false;
+  } finally { limit.done(); }
+}
+
+function looksBlocked(stats) {
+  return stats.ok === 0 && stats.failed >= BLOCKED_MIN && stats.fast === stats.failed;
+}
+
+// Schnelle Fehler allein beweisen nichts (z. B. offline oder unerreichbares Netz).
+// „blocked“ nur mit Beleg: Zugriff abgelehnt, oder HTTPS-Seite in einem Browser ohne diese Berechtigung.
+async function diagnose(stats) {
+  if (!looksBlocked(stats)) return null;
+  if (location.protocol !== "https:") return "maybe";
+  const status = await permissionStatus();
+  return !status || status.state === "denied" ? "blocked" : "maybe";
+}
+
+async function permissionStatus() {
+  // Nur auf der HTTPS-Seite maßgeblich; als Datei oder lokal geöffnet gilt die Abfrage nicht.
+  if (location.protocol !== "https:" || !navigator.permissions) return null;
+  for (const name of ["local-network", "local-network-access"]) {
+    try { return await navigator.permissions.query({ name }); } catch (e) { /* unbekannt */ }
+  }
+  return null;
+}
+
+// Wartet auf die Antwort zur Browser-Nachfrage, damit die Zeitlimits nicht währenddessen ablaufen.
+// Ergebnis: "ok", "denied" oder "pending" (noch nicht beantwortet).
+async function ensureAccess(signal, hosts, showHint) {
+  const status = await permissionStatus();
+  if (!status) return "ok";
+  if (status.state === "prompt" && !signal.aborted) {
+    showHint(PROMPT_HINT);
+    const limit = limited(signal, PERMISSION_MS);
+    const later = setTimeout(() => showHint(PROMPT_HINT + " " + NO_PROMPT_HINT), NO_PROMPT_MS);
+    const triggers = new AbortController();
+    let reached = false;
+    await new Promise(resolve => {
+      status.onchange = () => resolve();
+      limit.signal.addEventListener("abort", () => resolve());
+      // Diese Anfragen lösen die Nachfrage aus; ihr Scheitern beendet das Warten nicht.
+      for (const host of hosts) {
+        fetch("http://" + host + "/", { mode: "no-cors", credentials: "omit", targetAddressSpace: "local", signal: triggers.signal })
+          .then(() => { reached = true; resolve(); }, () => {});
+      }
+    });
+    status.onchange = null;
+    clearTimeout(later);
+    limit.done();
+    triggers.abort();
+    if (reached) return "ok";
+  }
+  return status.state === "denied" ? "denied" : status.state === "granted" ? "ok" : "pending";
+}
+
+function blockedContent(box) {
+  box.replaceChildren(el("p", "Der Browser lässt die Seite nicht ins lokale Netz.", "warn"));
+  if (/Chrome|Chromium|Edg/.test(navigator.userAgent)) {
+    box.append(el("p", "Bitte in den Website-Einstellungen (Schloss-Symbol links neben der Adresse) „Lokales Netzwerk“ erlauben und erneut versuchen."));
+  }
+  box.append(el("p", "In anderen Browsern: die Berechtigung für das lokale Netzwerk prüfen oder einen aktuellen Chrome oder Edge verwenden."));
+  if (location.protocol === "https:") box.append(downloadHint("Alternativ die Seite speichern und als Datei öffnen. "));
+  box.hidden = false;
+}
+
+function downloadHint(text) {
+  const p = el("p", text);
+  const a = el("a", "Seite herunterladen");
+  a.href = "";
+  a.download = "shelly-skript-scanner.html";
+  p.append(a);
+  return p;
+}
+
+/* ---------- Netz ermitteln ---------- */
+
+// Die eigene IP verrät der Browser nicht. Deshalb: wo antwortet ein Router unter 192.168.x.1 (sonst .254)?
+// Erst die üblichen Netze mit viel Wartezeit, nur ohne Treffer alle übrigen.
+async function findNets(signal, onProgress, onHit) {
+  const all = Array.from({ length: 256 }, (_, i) => i);
+  const stages = [
+    { nets: COMMON_NETS, timeout: DETECT_COMMON_MS },
+    { nets: all.filter(i => !COMMON_NETS.includes(i)), timeout: DETECT_REST_MS }
+  ];
+  const found = [];
+  const stats = { ok: 0, failed: 0, fast: 0 };
+  for (const [index, stage] of stages.entries()) {
+    let n = 0;
+    onProgress(index, 0, stage.nets.length);
+    await pool(stage.nets, 32, async i => {
+      const opts = { path: "/", timeout: stage.timeout, signal, stats };
+      for (const host of COMMON_NETS.includes(i) ? [1, 254] : [1]) {
+        if (signal.aborted) return;
+        if (await answers("192.168." + i + "." + host, opts)) {
+          if (signal.aborted) return;
+          const hit = { net: "192.168." + i, via: "192.168." + i + "." + host };
+          found.push(hit);
+          onHit(hit);
+          break;
+        }
+      }
+      if (!signal.aborted) onProgress(index, ++n, stage.nets.length);
+    }, signal);
+    if (found.length || signal.aborted) break;
+  }
+  return { nets: found, stats };
+}
+
+function detectedNets() {
+  return [...$("detect-nets").children].map(row => row.dataset.net);
+}
+
+function takeOver(value) {
+  if (state === "scanning") return;
+  // Wer übernimmt, braucht den Rest der Suche nicht mehr.
+  if (state === "detecting") detectAbort.abort();
+  state = "idle";
+  render();
+  $("net").value = value;
+  setNetError("");
+  $("go").focus();
+  announce("Übernommen: " + value);
+}
+
+function selectText(node) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+async function copyNet(net, button, shown) {
+  let ok = false;
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(net); ok = true; } catch (e) { /* Fallback */ }
+  }
+  if (!ok) {
+    const box = $("clip");
+    box.value = net;
+    box.select();
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    button.focus();
+  }
+  if (ok) {
+    showText("detect-copyfail", "");
+    button.textContent = "Kopiert";
+    setTimeout(() => { button.textContent = "Kopieren"; }, 2000);
+    announce(net + " kopiert");
+  } else {
+    selectText(shown);
+    const text = "Kopieren nicht möglich. Text ist markiert, bitte mit Strg+C (Mac: Cmd+C) kopieren.";
+    showText("detect-copyfail", text);
+    announce(text);
+  }
+}
+
+function addNetRow(hit) {
+  const row = el("div", undefined, "row detected");
+  row.dataset.net = hit.net;
+  row.dataset.via = hit.via;
+  const shown = el("span", hit.net, "net");
+  const copy = el("button", "Kopieren", "secondary");
+  const take = el("button", "Übernehmen", "secondary");
+  copy.type = take.type = "button";
+  copy.setAttribute("aria-label", hit.net + " kopieren");
+  take.setAttribute("aria-label", hit.net + " übernehmen");
+  copy.addEventListener("click", () => copyNet(hit.net, copy, shown));
+  take.addEventListener("click", () => takeOver(hit.net));
+  take.dataset.take = "";
+  take.disabled = state === "scanning";
+  row.append(shown, copy, take);
+  const order = net => Number(net.split(".")[2]);
+  const after = [...$("detect-nets").children].find(r => order(r.dataset.net) > order(hit.net));
+  $("detect-nets").insertBefore(row, after || null);
+}
+
+function updateDetectSummary() {
+  const rows = [...$("detect-nets").children];
+  const count = rows.length;
+  showText("detect-title", count === 0 ? "" : count === 1 ? "Gefundenes Netz" : count + " Netze gefunden");
+  showText("detect-note", count === 0 ? "" : count === 1
+    ? "Gefunden über den Router unter " + rows[0].dataset.via + "."
+    : "Meist ist nur eines davon dein Heimnetz, ein weiteres kann ein Gäste- oder vorgeschaltetes Netz sein. Im Zweifel alle übernehmen. Die Suche dauert dann entsprechend länger.");
+  $("take-all").hidden = count < 2;
+}
+
+async function detect() {
+  if (state !== "idle") return;
+  const ctrl = detectAbort = new AbortController();
+  state = "detecting";
+  render();
+  setNetError("");
+  $("detect").hidden = false;
+  $("detect-nets").replaceChildren();
+  $("detect-blocked").hidden = true;
+  showText("detect-copyfail", "");
+  showText("detect-text", "");
+  updateDetectSummary();
+  announce("Router-Suche gestartet");
+  let result = null;
+  const access = await ensureAccess(ctrl.signal, DETECT_TRIGGERS, text => {
+    showText("detect-text", text);
+    announce(text);
+  });
+  if (access === "ok" && !ctrl.signal.aborted) {
+    let lastStage = -1;
+    result = await findNets(ctrl.signal, (stage, n, total) => {
+      $("detect-progress").hidden = false;
+      $("detect-progress").max = total;
+      $("detect-progress").value = n;
+      showText("detect-text", (stage === 0
+        ? "Suche Router in üblichen Netzen … ("
+        : "Kein Router in den üblichen Netzen. Prüfe alle übrigen 192.168-Netze … (") + n + " von " + total + ")");
+      if (stage !== lastStage) {
+        lastStage = stage;
+        if (stage === 1) announce("Kein Router in den üblichen Netzen. Prüfe alle übrigen Netze.");
+      }
+    }, hit => {
+      addNetRow(hit);
+      updateDetectSummary();
+      announce("Netz gefunden: " + hit.net);
+    });
+  }
+  const problem = access === "denied" ? "blocked" : result && !result.nets.length ? await diagnose(result.stats) : null;
+  // Eine neuere Suche hat übernommen.
+  if (detectAbort !== ctrl) return;
+  $("detect-progress").hidden = true;
+  const count = detectedNets().length;
+  if (ctrl.signal.aborted) {
+    // Bei „Übernehmen“ ist der Zustand schon zurückgesetzt, dann bleibt die Anzeige ruhig.
+    showText("detect-text", state === "detecting" ? "Abgebrochen." : "");
+    if (state === "detecting") announce("Abgebrochen.");
+  } else {
+    showText("detect-text", "");
+    if (access === "pending") {
+      showText("detect-text", PENDING_TEXT);
+      announce(PENDING_TEXT);
+    } else if (problem === "blocked") {
+      blockedContent($("detect-blocked"));
+      announce("Der Browser lässt die Seite nicht ins lokale Netz.");
+    } else if (!count) {
+      showText("detect-text", (problem === "maybe" ? MAYBE_TEXT + " " : "") + "Kein Router gefunden. Bitte das Netz von Hand eintragen. Du findest es in der Oberfläche deines Routers oder in den WLAN-Details deines Handys/PCs (IP-Adresse ohne die letzte Zahl).");
+      announce("Kein Router gefunden.");
+    } else {
+      announce("Router-Suche fertig: " + detectedNets().join(", "));
+    }
+  }
+  if (state === "detecting") {
+    state = "idle";
+    render();
+    if (ctrl.signal.aborted) $("detect-go").focus();
+  }
+}
+
+/* ---------- Skripte vergleichen ---------- */
 
 function isOrtsnetz(code) { return code.includes("ortsnetz-auslastung.de/v1"); }
 function variantOf(code) { return VARIANTS.find(v => code.includes(v.marker)); }
@@ -73,87 +501,42 @@ function versionOf(code) {
   return comment ? comment[1] : null;
 }
 
+// -1: a älter als b, 1: a neuer, 0: gleich, null: nicht vergleichbar.
+function compareVersions(a, b) {
+  // Namensteile wie „EM50-“ oder „shelly-pm-“ abschneiden, dann Zahlen mit „.“ oder „-“.
+  const parts = v => {
+    const m = String(v || "").trim().replace(/^(?:[A-Za-z][A-Za-z0-9]*[-_ ])+/, "").match(/^[vV]?(\d+(?:[.-]\d+)*)/);
+    return m ? m[1].split(/[.-]/).map(Number) : null;
+  };
+  const x = parts(a), y = parts(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const diff = (x[i] || 0) - (y[i] || 0);
+    if (diff) return diff < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
 function locationMissing(code) {
   const zero = /\b(latitude|longitude)\s*:\s*(0|null)\s*[,\n]/.test(code);
   const em50 = /\bla\s*=\s*50\.0+\s*;/.test(code) && /\blo\s*=\s*10\.0+\s*;/.test(code);
   return zero || em50;
 }
 
-async function loadRepo() {
+async function loadRepo(signal) {
   const repo = {};
   await Promise.all(VARIANTS.map(async v => {
+    const limit = limited(signal, REPO_MS);
     try {
-      const r = await fetch(REPO + v.file, { cache: "no-cache" });
+      const r = await fetch(REPO + v.file, { cache: "no-cache", credentials: "omit", signal: limit.signal });
       if (!r.ok) return;
       const code = await r.text();
       repo[v.key] = { version: versionOf(code), norm: normalize(code) };
-    } catch (e) { /* offline: Vergleich entfällt */ }
+    } catch (e) {
+      /* offline: Vergleich entfällt */
+    } finally { limit.done(); }
   }));
   return repo;
-}
-
-// Antwortet unter der Adresse ein Webserver? Den Inhalt darf die Seite nicht lesen, das ist hier egal.
-// Ohne diese Vorprüfung bremst der Browser nach vielen erfolglosen WebSocket-Versuchen.
-async function answers(ip, path = "/shelly", timeout = PROBE_MS) {
-  try {
-    await fetch("http://" + ip + path, { mode: "no-cors", cache: "no-store", targetAddressSpace: "local", signal: AbortSignal.timeout(timeout) });
-    return true;
-  } catch (e) { return false; }
-}
-
-async function pool(items, size, job) {
-  let index = 0;
-  await Promise.all(Array.from({ length: size }, async () => {
-    while (index < items.length) await job(items[index++]);
-  }));
-}
-
-function connect(ip) {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket("ws://" + ip + "/rpc");
-    const timer = setTimeout(() => { ws.close(); reject(new Error("timeout")); }, CONNECT_MS);
-    ws.onopen = () => { clearTimeout(timer); resolve(rpc(ws)); };
-    ws.onerror = () => { clearTimeout(timer); reject(new Error("keine Verbindung")); };
-  });
-}
-
-function rpc(ws) {
-  const pending = new Map();
-  let next = 1;
-  ws.onmessage = ev => {
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch (e) { return; }
-    const p = pending.get(msg.id);
-    if (!p) return;
-    pending.delete(msg.id);
-    clearTimeout(p.timer);
-    if (msg.error) p.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code }));
-    else p.resolve(msg.result);
-  };
-  ws.onclose = () => pending.forEach(p => { clearTimeout(p.timer); p.reject(new Error("Verbindung beendet")); });
-  return {
-    call(method, params) {
-      return new Promise((resolve, reject) => {
-        const id = next++;
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error("keine Antwort")); }, CALL_MS);
-        pending.set(id, { resolve, reject, timer });
-        ws.send(JSON.stringify({ id, src: "script-scanner", method, params }));
-      });
-    },
-    close() { ws.close(); }
-  };
-}
-
-async function readCode(dev, id) {
-  let code = "", offset = 0;
-  for (let i = 0; i < 200; i++) {
-    const r = await dev.call("Script.GetCode", { id, offset });
-    code += r.data;
-    const bytes = new TextEncoder().encode(r.data).length;
-    offset += bytes;
-    if (!r.left || !bytes) return code;
-  }
-  throw new Error("Skript zu groß");
 }
 
 function judge(code, repo) {
@@ -163,58 +546,127 @@ function judge(code, repo) {
   if (!ref) return { text: "Ortsnetz, Repo-Stand unbekannt", cls: "warn" };
   if (normalize(code) === ref.norm) return { text: "aktuell", cls: "ok" };
   const mine = versionOf(code);
-  if (mine !== ref.version) return { text: "veraltet, Repo hat " + ref.version, cls: "old" };
+  const order = compareVersions(mine, ref.version);
+  if (order === -1) return { text: "veraltet, Repo hat " + ref.version, cls: "old" };
+  if (order === 1) return { text: "neuer als Repo (" + ref.version + ")", cls: "warn" };
   return { text: "weicht vom Repo ab (alter Stand oder selbst geändert)", cls: "warn" };
+}
+
+/* ---------- Geräte lesen ---------- */
+
+function connect(ip, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new Error("abgebrochen")); return; }
+    const ws = new WebSocket("ws://" + ip + "/rpc");
+    const limit = limited(signal, CONNECT_MS);
+    const fail = () => { limit.done(); ws.close(); reject(new Error("keine Verbindung")); };
+    limit.signal.addEventListener("abort", fail);
+    ws.onerror = fail;
+    ws.onopen = () => {
+      limit.signal.removeEventListener("abort", fail);
+      limit.done();
+      resolve(rpc(ws, signal));
+    };
+  });
+}
+
+function rpc(ws, signal) {
+  const pending = new Map();
+  let next = 1;
+  const failAll = () => {
+    pending.forEach(p => { clearTimeout(p.timer); p.reject(new Error("Verbindung beendet")); });
+    pending.clear();
+  };
+  const stop = () => { failAll(); ws.close(); };
+  signal.addEventListener("abort", stop);
+  ws.onmessage = ev => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    const p = msg && pending.get(msg.id);
+    if (!p) return;
+    pending.delete(msg.id);
+    clearTimeout(p.timer);
+    if (msg.error) p.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code }));
+    else p.resolve(msg.result || {});
+  };
+  ws.onclose = failAll;
+  return {
+    call(method, params) {
+      if (!RPC_ALLOWED.includes(method)) return Promise.reject(new Error("Methode nicht erlaubt: " + method));
+      if (ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Verbindung beendet"));
+      return new Promise((resolve, reject) => {
+        const id = next++;
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error("keine Antwort")); }, CALL_MS);
+        pending.set(id, { resolve, reject, timer });
+        ws.send(JSON.stringify({ id, src: "script-scanner", method, params }));
+      });
+    },
+    close() { signal.removeEventListener("abort", stop); ws.close(); }
+  };
+}
+
+async function readCode(dev, id) {
+  let code = "", offset = 0;
+  for (let i = 0; i < 1000; i++) {
+    const r = await dev.call("Script.GetCode", { id, offset });
+    if (typeof r.data !== "string") throw new Error("unerwartete Antwort");
+    code += r.data;
+    const bytes = new TextEncoder().encode(r.data).length;
+    offset += bytes;
+    if (offset > MAX_CODE) break;
+    if (!r.left || !bytes) return code;
+  }
+  throw new Error("Skript zu groß");
 }
 
 function addRow(ip, info, script, version, verdict) {
   const tr = document.createElement("tr");
   // Alle Werte stammen vom Gerät: nur als Text einsetzen.
-  const cell = (main, sub, cls) => {
+  const cell = (label, main, sub, cls) => {
     const td = document.createElement("td");
-    const a = document.createElement("div");
-    a.textContent = main;
-    if (cls) a.className = cls;
-    td.append(a);
-    if (sub) {
-      const b = document.createElement("div");
-      b.textContent = sub;
-      b.className = "muted";
-      td.append(b);
-    }
+    td.dataset.label = label;
+    td.append(el("div", main, cls));
+    if (sub) td.append(el("div", sub, "muted"));
     tr.append(td);
   };
-  cell(info.name || info.id || ip, [info.app, "Gen" + info.gen, "FW " + info.ver, ip].join(" · "));
-  cell(script ? script.name : "–", script ? (script.running ? "läuft" : "gestoppt") : "");
-  cell(version || "–");
-  cell(verdict.text, verdict.sub, verdict.cls);
+  const facts = [info.app, info.gen && "Gen" + info.gen, info.ver && "FW " + info.ver, ip].filter(Boolean);
+  cell("Gerät", info.name || info.id || ip, facts.join(" · "));
+  cell("Skript", script ? String(script.name || "Skript " + script.id) : "–", script ? (script.running ? "läuft" : "gestoppt") : "");
+  cell("Version", version || "–");
+  cell("Stand", verdict.text, verdict.sub, verdict.cls);
   tr.dataset.ip = ip.split(".").map(n => n.padStart(3, "0")).join(".");
   const after = [...$("rows").children].find(r => r.dataset.ip > tr.dataset.ip);
   $("rows").insertBefore(tr, after || null);
+  $("table").hidden = false;
 }
 
-async function scanOne(ip, repo) {
+// true: Shelly mit Gen2+, false: nicht lesbar oder anderes Gerät.
+async function scanOne(ip, repo, signal) {
   let dev;
-  try { dev = await connect(ip); } catch (e) { return false; }
+  try { dev = await connect(ip, signal); } catch (e) { return false; }
   try {
     const info = await dev.call("Shelly.GetDeviceInfo");
     let scripts;
     try {
-      scripts = (await dev.call("Script.List")).scripts;
+      scripts = (await dev.call("Script.List")).scripts || [];
     } catch (e) {
+      if (signal.aborted) return false;
       const text = e.code === 401 ? "passwortgeschützt, nicht gelesen"
         : e.code === 404 ? "unterstützt keine Skripte" : "Fehler: " + e.message;
       addRow(ip, info, null, null, { text, cls: e.code === 404 ? "muted" : "warn" });
       return true;
     }
     if (!scripts.length) addRow(ip, info, null, null, { text: "keine Skripte", cls: "muted" });
-    for (const s of scripts) {
+    if (scripts.length > MAX_SCRIPTS) addRow(ip, info, null, null, { text: "Nur die ersten " + MAX_SCRIPTS + " Skripte gelesen", cls: "warn" });
+    for (const s of scripts.slice(0, MAX_SCRIPTS)) {
+      if (signal.aborted) break;
       try {
         const code = await readCode(dev, s.id);
         const verdict = judge(code, repo);
         if (isOrtsnetz(code) && locationMissing(code)) verdict.sub = "Standort nicht eingetragen";
         addRow(ip, info, s, versionOf(code), verdict);
       } catch (e) {
+        if (signal.aborted) break;
         addRow(ip, info, s, null, { text: "Code nicht lesbar: " + e.message, cls: "warn" });
       }
     }
@@ -226,102 +678,171 @@ async function scanOne(ip, repo) {
   }
 }
 
-// Eingabe: Netze (192.168.178) und/oder einzelne IPs, mit Komma getrennt.
-function targets(input) {
-  const octet = "(25[0-5]|2[0-4]\\d|1?\\d?\\d)";
-  const prefix = new RegExp("^(" + octet + "\\." + octet + "\\." + octet + ")(\\.|\\.0/24)?$");
-  const full = new RegExp("^" + Array(4).fill(octet).join("\\.") + "$");
-  const list = new Set();
-  for (const part of input.split(/[\s,;]+/).filter(Boolean)) {
-    const net = part.match(prefix);
-    if (full.test(part)) list.add(part);
-    else if (net) for (let i = 1; i <= 254; i++) list.add(net[1] + "." + i);
-    else return [];
-  }
-  return [...list];
+/* ---------- Suche ---------- */
+
+function resetResults() {
+  $("rows").replaceChildren();
+  $("table").hidden = true;
+  $("others").hidden = true;
+  $("others").open = false;
+  $("scan-message").hidden = true;
+  showText("status", "");
+  showText("hint", "");
+  showText("repo-warning", "");
 }
 
-// Die eigene IP verrät der Browser nicht. Deshalb: wo antwortet ein Router unter 192.168.x.1 (sonst .254)?
-// Erst die üblichen Netze mit viel Wartezeit, nur ohne Treffer alle übrigen.
-const COMMON_NETS = [0, 1, 2, 4, 8, 10, 11, 15, 20, 31, 50, 68, 86, 88, 100, 123, 168, 178, 179, 188, 254];
-
-async function findNets() {
-  const all = Array.from({ length: 256 }, (_, i) => i);
-  const stages = [
-    { nets: COMMON_NETS, timeout: 6000 },
-    { nets: all.filter(i => !COMMON_NETS.includes(i)), timeout: 3000 }
-  ];
-  for (const stage of stages) {
-    const found = [];
-    await pool(stage.nets, 32, async i => {
-      if (await answers("192.168." + i + ".1", "/", stage.timeout)
-        || (COMMON_NETS.includes(i) && await answers("192.168." + i + ".254", "/", stage.timeout))) found.push(i);
-    });
-    if (found.length) return found.sort((x, y) => x - y).map(i => "192.168." + i);
-  }
-  return [];
+function showOthers(ips) {
+  if (!ips.length) return;
+  $("others-summary").textContent = ips.length + " weitere Geräte antworten, sind aber keine Shellys mit Skript-Schnittstelle (z. B. Router, Drucker, Gen1-Shellys)";
+  $("others-list").textContent = ips.sort((x, y) => x.localeCompare(y, "de", { numeric: true })).join(", ");
+  $("others").hidden = false;
 }
 
-// Nur private Adressbereiche, damit niemand fremde Netze abklappert.
-function isPrivate(ip) { return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip); }
+const RUN_HINT = "Etwa 1 Minute pro Netz. Den Tab dabei im Vordergrund lassen.";
 
-$("form").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  if ($("go").disabled) return;
-  if (!$("net").value.trim()) {
-    $("go").disabled = true;
-    $("status").textContent = "Suche dein Netz (Router) …";
-    const nets = await findNets();
-    $("go").disabled = false;
-    if (!nets.length) {
-      $("status").textContent = "Kein Router gefunden. Bitte das Netz von Hand eingeben, z. B. 192.168.178, und den Zugriff auf das lokale Netzwerk erlauben.";
-      return;
+async function scan(list) {
+  const ctrl = scanAbort = new AbortController();
+  const signal = ctrl.signal;
+  state = "scanning";
+  wasHidden = document.hidden;
+  resetResults();
+  render();
+  announce("Suche gestartet");
+
+  let checked = 0, found = 0;
+  const silent = [], stats = { ok: 0, failed: 0, fast: 0 };
+  const progress = () => {
+    $("scan-progress").value = checked;
+    showText("status", checked + " von " + list.length + " Adressen geprüft · " + found + " Shellys gefunden");
+  };
+  $("scan-progress").max = list.length;
+  $("scan-progress").value = 0;
+
+  const triggers = [...new Set(list.map(ip => ip.slice(0, ip.lastIndexOf(".")) + ".1"))].slice(0, 8);
+  const access = await ensureAccess(signal, triggers, text => {
+    showText("status", text);
+    announce(text);
+  });
+  const allowed = access === "ok";
+  let repo = {};
+  if (allowed && !signal.aborted) {
+    showText("status", "Lade Vergleichsstand aus dem Repo …");
+    repo = await loadRepo(signal);
+    const loaded = Object.keys(repo).length;
+    if (loaded < VARIANTS.length && !signal.aborted) {
+      showText("repo-warning", "Vergleichsstand nur teilweise geladen (" + loaded + "/" + VARIANTS.length + "). Betroffene Skripte zeigen „Repo-Stand unbekannt“.");
     }
-    $("net").value = nets.join(", ");
   }
-  const list = targets($("net").value);
-  if (!list.length || !list.every(isPrivate)) {
-    $("status").textContent = "Bitte ein privates Netz (z. B. 192.168.178) oder private IP-Adressen eingeben.";
+
+  if (allowed && !signal.aborted) {
+    progress();
+    showText("hint", RUN_HINT);
+    const groups = new Map();
+    for (const ip of list) {
+      const net = ip.slice(0, ip.lastIndexOf("."));
+      if (!groups.has(net)) groups.set(net, []);
+      groups.get(net).push(ip);
+    }
+    // Netz für Netz, damit die ersten Geräte früh in der Tabelle stehen.
+    for (const ips of groups.values()) {
+      const hosts = [];
+      await pool(ips, PROBES, async ip => {
+        if (await answers(ip, { signal, stats })) hosts.push(ip);
+        if (signal.aborted) return;
+        checked++;
+        progress();
+      }, signal);
+      await pool(hosts, SOCKETS, async ip => {
+        const shelly = await scanOne(ip, repo, signal);
+        if (shelly) {
+          found++;
+          announce("Shelly gefunden: " + ip);
+        } else if (!signal.aborted) silent.push(ip);
+        if (!signal.aborted) progress();
+      }, signal);
+      if (signal.aborted) break;
+    }
+  }
+
+  const cancelled = signal.aborted;
+  const problem = cancelled ? null : access === "denied" ? "blocked" : !found ? await diagnose(stats) : null;
+  const blocked = problem === "blocked";
+  let status = "";
+  if (cancelled) {
+    status = "Abgebrochen nach " + checked + " von " + list.length + " Adressen. " + found + " Shellys gefunden.";
+  } else if (access === "pending") {
+    status = PENDING_TEXT;
+  } else if (blocked) {
+    blockedContent($("scan-message"));
+    announce("Der Browser lässt die Seite nicht ins lokale Netz.");
+  } else if (!found) {
+    const box = $("scan-message");
+    status = checked + " von " + list.length + " Adressen geprüft · 0 Shellys gefunden";
+    box.replaceChildren(el("p", "Keine Shellys (Gen2 und neuer) gefunden. Netz prüfen oder „Lokales Netz ermitteln“ verwenden.", "warn"));
+    if (problem === "maybe") box.append(el("p", MAYBE_TEXT + " Bitte das Netz prüfen und von Hand eintragen."));
+    if (location.protocol === "https:") box.append(downloadHint("Manche Browser sperren den Zugriff von einer HTTPS-Seite ganz. Dann die Seite herunterladen und als Datei öffnen. "));
+    box.hidden = false;
+  } else {
+    status = "Fertig: " + checked + " von " + list.length + " Adressen geprüft · " + found + " Shellys gefunden";
+  }
+  showText("status", status);
+  showText("hint", wasHidden && !blocked ? "Der Tab war im Hintergrund, dort arbeitet der Browser langsamer." : "");
+  if (!blocked) showOthers(silent);
+  if (status) announce(status);
+  state = "idle";
+  render();
+  if (cancelled) $("go").focus();
+}
+
+/* ---------- Bedienung ---------- */
+
+function render() {
+  const detecting = state === "detecting", scanning = state === "scanning";
+  const busyTitle = "Läuft gerade nicht parallel";
+  const active = document.activeElement;
+  $("go").disabled = state !== "idle";
+  $("go").title = detecting ? busyTitle : "";
+  $("detect-go").disabled = state !== "idle";
+  $("detect-go").title = scanning ? busyTitle : "";
+  $("detect-go").textContent = detecting ? "Ermittle …" : "Lokales Netz ermitteln";
+  $("detect-cancel").hidden = !detecting;
+  if (!detecting) $("detect-progress").hidden = true;
+  $("scan-cancel").hidden = !scanning;
+  $("scan-progress").hidden = !scanning;
+  for (const button of [$("take-all"), ...document.querySelectorAll("[data-take]")]) button.disabled = scanning;
+  // Verschwindet oder sperrt sich der fokussierte Knopf, wandert der Fokus zum passenden Nachfolger.
+  if (active && active.tagName === "BUTTON" && (active.disabled || active.closest("[hidden]"))) {
+    const target = detecting ? $("detect-cancel") : scanning ? $("scan-cancel")
+      : active === $("detect-cancel") ? $("detect-go") : $("go");
+    target.focus();
+  }
+}
+
+$("form").addEventListener("submit", ev => {
+  ev.preventDefault();
+  if (state !== "idle") return;
+  const parsed = parseTargets($("net").value);
+  setNetError(parsed.error || "");
+  if (parsed.error) {
+    $("net").focus();
     return;
   }
-  localStorage.setItem("net", $("net").value);
-  $("go").disabled = true;
-  $("rows").replaceChildren();
-  $("status").textContent = "Lade Vergleichsstand aus dem Repo …";
-  const repo = await loadRepo();
-  const loaded = Object.keys(repo).length;
-  const note = loaded === VARIANTS.length ? "" : " · Repo nur teilweise erreichbar (" + loaded + "/" + VARIANTS.length + ")";
-  const silent = [], groups = new Map();
-  for (const ip of list) {
-    const net = ip.slice(0, ip.lastIndexOf("."));
-    if (!groups.has(net)) groups.set(net, []);
-    groups.get(net).push(ip);
-  }
-  let checked = 0, found = 0;
-  const show = () => {
-    $("status").textContent = checked + " von " + list.length + " Adressen geprüft · " + found + " Shellys mit Gen2+" + note;
-  };
-  show();
-  // Netz für Netz, damit die ersten Geräte früh in der Tabelle stehen.
-  for (const ips of groups.values()) {
-    const hosts = [];
-    await pool(ips, PROBES, async ip => {
-      if (await answers(ip)) hosts.push(ip);
-      checked++;
-      show();
-    });
-    await pool(hosts, SOCKETS, async ip => {
-      if (await scanOne(ip, repo)) found++; else silent.push(ip);
-      show();
-    });
-  }
-  if (silent.length) $("status").textContent += " · ohne Skript-Schnittstelle (Gen1 oder kein Shelly): " + silent.sort((x, y) => x.localeCompare(y, "de", { numeric: true })).join(", ");
-  if (!found) $("status").textContent += " · Nichts gefunden: Netz prüfen (Feld leeren, um neu zu suchen) und dem Browser den Zugriff auf das lokale Netzwerk erlauben." +
-    (location.protocol === "https:" ? " Manche Browser sperren den Zugriff von einer HTTPS-Seite ganz. Dann die Datei speichern und lokal öffnen." : "");
-  $("go").disabled = false;
+  saveNet($("net").value);
+  scan(parsed.list);
 });
 
-$("net").value = localStorage.getItem("net") || "";
+$("detect-go").addEventListener("click", detect);
+$("detect-cancel").addEventListener("click", () => detectAbort.abort());
+$("scan-cancel").addEventListener("click", () => scanAbort.abort());
+$("take-all").addEventListener("click", () => takeOver(detectedNets().join(", ")));
+
+document.addEventListener("visibilitychange", () => {
+  if (state !== "scanning") return;
+  if (document.hidden) wasHidden = true;
+  else if (wasHidden) showText("hint", RUN_HINT + " Der Tab war im Hintergrund, dort arbeitet der Browser langsamer.");
+});
+
+$("net").value = loadNet();
 </script>
 </body>
 </html>
