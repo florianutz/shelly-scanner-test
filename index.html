@@ -96,7 +96,7 @@ async function loadRepo() {
 // Ohne diese Vorprüfung bremst der Browser nach vielen erfolglosen WebSocket-Versuchen.
 async function answers(ip) {
   try {
-    await fetch("http://" + ip + "/shelly", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(PROBE_MS) });
+    await fetch("http://" + ip + "/shelly", { mode: "no-cors", cache: "no-store", targetAddressSpace: "local", signal: AbortSignal.timeout(PROBE_MS) });
     return true;
   } catch (e) { return false; }
 }
@@ -264,7 +264,8 @@ $("form").addEventListener("submit", async ev => {
     $("status").textContent = ++done + " von " + hosts.length + " antwortenden Adressen gelesen · " + found + " Shellys mit Gen2+" + note;
   });
   if (silent.length) $("status").textContent += " · ohne Skript-Schnittstelle (Gen1 oder kein Shelly): " + silent.map(ip => ip.split(".").pop()).sort((x, y) => x - y).map(n => "." + n).join(", ");
-  if (!found) $("status").textContent += " · Nichts gefunden: Netz prüfen und dem Browser den Zugriff auf das lokale Netzwerk erlauben.";
+  if (!found) $("status").textContent += " · Nichts gefunden: Netz prüfen und dem Browser den Zugriff auf das lokale Netzwerk erlauben." +
+    (location.protocol === "https:" ? " Manche Browser sperren den Zugriff von einer HTTPS-Seite ganz. Dann die Datei speichern und lokal öffnen." : "");
   $("go").disabled = false;
 });
 
